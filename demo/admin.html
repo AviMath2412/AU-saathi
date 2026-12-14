@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AU Saathi — Admin &amp; Operations Console</title>
+  <style>
+    :root { --p:#4B1F82; --v:#7A3FBF; --o:#F58220; --bg:#f8f5fc; --ink:#221436; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Inter,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); }
+    header { background:linear-gradient(135deg,var(--p),var(--v)); color:#fff; padding:16px 26px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    header h1 { margin:0; font-size:18px; }
+    header a { color:#fff; text-decoration:none; background:#ffffff22; padding:6px 12px; border-radius:16px; font-size:13px; font-weight:600; }
+    main { max-width:1100px; margin:24px auto; padding:0 18px 60px; display:grid; gap:16px; }
+    .card { background:#fff; border:1px solid #e6dbf2; border-radius:14px; padding:18px; box-shadow:0 4px 16px #4b1f820a; }
+    .card h2 { margin:0 0 12px; font-size:16px; color:var(--p); }
+    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    input,select { border:1.5px solid #cdb8e6; border-radius:10px; padding:8px 12px; font-size:13.5px; }
+    button { border:0; border-radius:10px; padding:9px 16px; font-size:13.5px; font-weight:600; cursor:pointer; background:var(--p); color:#fff; }
+    button.alt { background:var(--o); }
+    button.sec { background:#efe7f8; color:var(--p); }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; }
+    .kpi { background:#faf6ff; border:1px solid #eadff5; border-radius:12px; padding:12px; }
+    .kpi small { color:#6c5b7d; font-size:12px; display:block; }
+    .kpi strong { font-size:22px; color:var(--p); }
+    .alert { padding:10px 12px; border-radius:10px; font-size:13px; margin-bottom:8px; }
+    .alert.warning { background:#fff1d6; color:#8a5a00; }
+    .alert.info { background:#eef4ff; color:#1e4a9a; }
+    table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    th,td { text-align:left; padding:8px; border-bottom:1px solid #efe7f8; vertical-align:top; }
+    th { color:#6c5b7d; font-weight:600; }
+    pre { background:#faf6ff; border:1px solid #eadff5; border-radius:10px; padding:10px; font-size:12px; overflow:auto; max-height:240px; }
+    .status { font-size:13px; font-weight:600; color:var(--p); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AU Saathi — Admin, Crawl &amp; Operations Console</h1>
+    <div class="row">
+      <a href="/demo">Back to Demo Site</a>
+      <a href="/docs" target="_blank" rel="noopener">OpenAPI Docs</a>
+    </div>
+  </header>
+  <main>
+    <div class="card">
+      <h2>Admin Authentication &amp; Controls</h2>
+      <div class="row">
+        <input id="tok" type="password" placeholder="Enter x-admin-token" style="min-width:250px">
+        <button id="loadBtn">Connect &amp; Load</button>
+        <button id="refreshBtn" class="alt" disabled>Trigger On-Demand Refresh</button>
+        <button id="rollbackBtn" class="sec" disabled>Rollback Previous Snapshot</button>
+        <span id="msg" class="status"></span>
+      </div>
+    </div>
+
+    <div id="alertsBox"></div>
+
+    <div class="card">
+      <h2>Operational &amp; Cost Telemetry</h2>
+      <div class="kpis" id="kpis"></div>
+    </div>
+
+    <div class="card">
+      <h2>Controlled Runtime Configuration</h2>
+      <div class="row">
+        <label>Min Coverage <input id="cfgCov" type="number" step="0.02" min="0.05" max="0.95" style="width:90px"></label>
+        <label>Auto-Refresh (hrs) <input id="cfgHours" type="number" step="1" min="0" max="168" style="width:90px"></label>
+        <label>Rate Limit / min <input id="cfgRate" type="number" step="10" min="10" max="100000" style="width:100px"></label>
+        <button id="saveCfgBtn" disabled>Apply Config</button>
+        <button id="rbCfgBtn" class="sec" disabled>Rollback Config</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Index Health, Snapshots &amp; Crawl History</h2>
+      <div id="crawlSummary" style="font-size:13.5px;margin-bottom:10px"></div>
+      <div id="runsTable"></div>
+      <h3 style="font-size:14px;margin:16px 0 6px;color:var(--p)">Stale / Failed Pages &amp; Content Conflicts</h3>
+      <pre id="staleOut">Connect to inspect...</pre>
+    </div>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const hdr = () => ({ 'Content-Type': 'application/json', 'x-admin-token': $('tok').value.trim() });
+    const fmtTime = ts => ts ? new Date(ts * 1000).toLocaleString() : 'Never';
+
+    async function api(path, opts = {}) {
+      const r = await fetch(path, { ...opts, headers: { ...hdr(), ...(opts.headers || {}) } });
+      if (!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
+      return r.json();
+    }
+
+    async function loadAll() {
+      $('msg').textContent = 'Loading...';
+      try {
+        const [m, c, cfg] = await Promise.all([api('/v1/admin/metrics'), api('/v1/admin/crawls'), api('/v1/admin/config')]);
+        $('refreshBtn').disabled = false;
+        $('rollbackBtn').disabled = !(c.snapshots && c.snapshots.length);
+        $('saveCfgBtn').disabled = false;
+        $('rbCfgBtn').disabled = !cfg.can_rollback;
+
+        $('cfgCov').value = cfg.current.min_coverage;
+        $('cfgHours').value = cfg.current.auto_refresh_hours;
+        $('cfgRate').value = cfg.current.rate_limit_per_min;
+
+        const alerts = $('alertsBox'); alerts.innerHTML = '';
+        (m.alerts || []).forEach(a => {
+          const d = document.createElement('div'); d.className = 'alert ' + a.level; d.textContent = a.msg; alerts.append(d);
+        });
+
+        const kpiList = [
+          ['Indexed HTML Pages', m.index.pages_ok],
+          ['Indexed PDFs', m.index.pdfs],
+          ['Searchable Chunks', m.index.chunks],
+          ['Total Requests', m.requests],
+          ['Cache Hit Rate', Math.round((m.cache_hit_rate || 0) * 100) + '%'],
+          ['Latency p50 / p95', `${m.latency_ms.p50} / ${m.latency_ms.p95} ms`],
+          ['LLM Provider', m.llm.provider],
+          ['Est. Cost / Interaction', '$' + (m.llm.estimated_cost_per_interaction_usd || 0).toFixed(5)],
+          ['User Feedback', `👍 ${m.feedback.up} / 👎 ${m.feedback.down}`],
+        ];
+        $('kpis').innerHTML = kpiList.map(([k, v]) => `<div class="kpi"><small>${k}</small><strong>${v}</strong></div>`).join('');
+
+        $('crawlSummary').textContent = `Last successful refresh: ${fmtTime(c.last_success)} | Snapshots available: ${(c.snapshots || []).length} | Failed pages: ${(c.failures || []).length}`;
+        const rows = (c.runs || []).map(r => `<tr><td>#${r.id}</td><td>${r.trigger}</td><td>${fmtTime(r.started)}</td><td>${fmtTime(r.finished)}</td><td><code>${r.stats || ''}</code></td></tr>`).join('');
+        $('runsTable').innerHTML = `<table><thead><tr><th>Run</th><th>Trigger</th><th>Started</th><th>Finished</th><th>Stats</th></tr></thead><tbody>${rows}</tbody></table>`;
+        $('staleOut').textContent = JSON.stringify({ stale_pages: c.stale_pages, conflicts: c.conflicts, snapshots: c.snapshots }, null, 2);
+        $('msg').textContent = 'Connected';
+      } catch (e) {
+        $('msg').textContent = 'Error: ' + e.message;
+      }
+    }
+
+    $('loadBtn').onclick = loadAll;
+    $('refreshBtn').onclick = async () => {
+      $('msg').textContent = 'Starting refresh...';
+      try {
+        const res = await api('/v1/admin/refresh', { method: 'POST' });
+        $('msg').textContent = 'Refresh job ' + res.job + ' running...';
+        setTimeout(loadAll, 2500);
+      } catch (e) { $('msg').textContent = e.message; }
+    };
+    $('rollbackBtn').onclick = async () => {
+      $('msg').textContent = 'Rolling back...';
+      try {
+        const res = await api('/v1/admin/rollback', { method: 'POST', body: '{}' });
+        $('msg').textContent = 'Rolled back to snapshot ' + res.id;
+        await loadAll();
+      } catch (e) { $('msg').textContent = e.message; }
+    };
+    $('saveCfgBtn').onclick = async () => {
+      try {
+        await api('/v1/admin/config', {
+          method: 'POST',
+          body: JSON.stringify({
+            min_coverage: parseFloat($('cfgCov').value),
+            auto_refresh_hours: parseFloat($('cfgHours').value),
+            rate_limit_per_min: parseInt($('cfgRate').value, 10)
+          })
+        });
+        $('msg').textContent = 'Config updated';
+        await loadAll();
+      } catch (e) { $('msg').textContent = e.message; }
+    };
+    $('rbCfgBtn').onclick = async () => {
+      try {
+        await api('/v1/admin/config', { method: 'POST', body: JSON.stringify({ rollback: true }) });
+        $('msg').textContent = 'Config rolled back';
+        await loadAll();
+      } catch (e) { $('msg').textContent = e.message; }
+    };
+  </script>
+</body>
+</html>
+

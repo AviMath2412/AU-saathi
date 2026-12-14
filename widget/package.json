@@ -1,0 +1,11 @@
+{
+  "name": "@au-saathi/widget",
+  "version": "1.0.0",
+  "description": "Embeddable, accessible, multilingual conversational search widget for AU Small Finance Bank.",
+  "main": "au-saathi.js",
+  "module": "au-saathi.js",
+  "files": ["au-saathi.js"],
+  "keywords": ["web-component", "chatbot", "search", "accessibility", "au-bank"],
+  "license": "MIT"
+}
+
