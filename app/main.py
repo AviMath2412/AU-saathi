@@ -31,6 +31,7 @@ SNAPSHOT_DIR = os.getenv("SNAPSHOT_DIR", str(ROOT / "data" / "snapshots"))
 CONFIG_PATH = Path(os.getenv("RUNTIME_CONFIG_PATH", str(ROOT / "data" / "runtime_config.json")))
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 RATE = int(os.getenv("RATE_LIMIT_PER_MIN", "200"))     # per IP; raise it for a load test from a single machine
+TRUSTED_PROXIES = {v.strip() for v in os.getenv("TRUSTED_PROXY_IPS", "").split(",") if v.strip()}
 
 _state = {}
 _hits = defaultdict(deque)
@@ -131,7 +132,11 @@ app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "*").
 
 def rate_limit(request: Request):
     client_host = request.client.host if request.client else None
-    ip = (request.headers.get("x-forwarded-for") or client_host or "?").split(",")[0].strip()
+    ip = client_host or "?"
+    if client_host in TRUSTED_PROXIES:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            ip = forwarded.split(",")[0].strip()
     q, now = _hits[ip], time.time()
     while q and now - q[0] > 60:
         q.popleft()

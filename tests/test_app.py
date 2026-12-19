@@ -1,6 +1,7 @@
 import json
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from app import guard
 from app.engine import Engine
@@ -148,6 +149,30 @@ def test_api_sse_and_admin(db, tmp_path, monkeypatch):
     snap = m.engine().r.store.create_snapshot(str(tmp_path / "snaps"))
     rb_db = c.post("/v1/admin/rollback", headers={"x-admin-token": "tok"}, json={"snapshot_id": snap["id"]})
     assert rb_db.status_code == 200 and rb_db.json()["id"] == snap["id"]
+
+
+def test_forwarded_ip_is_only_used_for_trusted_proxies(monkeypatch):
+    import app.main as m
+
+    def request(peer, forwarded=None):
+        headers = [] if forwarded is None else [(b"x-forwarded-for", forwarded.encode())]
+        scope = {"type": "http", "client": (peer, 1234), "headers": headers}
+        return Request(scope)
+
+    m.TRUSTED_PROXIES = {"10.0.0.10"}
+    m._hits.clear()
+    m._config["rate_limit_per_min"] = 1
+
+    m.rate_limit(request("203.0.113.10", "198.51.100.1"))
+    with pytest.raises(Exception) as untrusted:
+        m.rate_limit(request("203.0.113.10", "198.51.100.2"))
+    assert getattr(untrusted.value, "status_code", None) == 429
+
+    m._hits.clear()
+    m.rate_limit(request("10.0.0.10", "198.51.100.1"))
+    with pytest.raises(Exception) as trusted:
+        m.rate_limit(request("10.0.0.10", "198.51.100.1"))
+    assert getattr(trusted.value, "status_code", None) == 429
 
 
 def test_cache_serves_repeat_questions_without_llm_and_skips_pii_and_followups(db):
